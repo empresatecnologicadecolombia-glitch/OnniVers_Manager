@@ -1,0 +1,19 @@
+{
+  "name": "onniverso-control-manager-v2",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@paypal/paypal-js": "^8.4.2",
+    "@supabase/supabase-js": "^2.49.8",
+    "chart.js": "^4.4.9"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0e1a" />
+    <title>OnniVerso Control Manager V2</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Rajdhani:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <div class="bg-orb bg-orb--blue" aria-hidden="true"></div>
+    <div class="bg-orb bg-orb--purple" aria-hidden="true"></div>
+
+    <div class="app-shell">
+      <header class="glass-panel app-header">
+        <div class="brand">
+          <span class="brand__glyph">◈</span>
+          <div>
+            <h1>OnniVerso Control Manager</h1>
+            <p class="brand__tag">Centro de Mando V2</p>
+          </div>
+        </div>
+        <nav class="nav-tabs" role="tablist" aria-label="Módulos">
+          <button type="button" class="nav-tab is-active" data-module="users" role="tab" aria-selected="true">Usuarios</button>
+          <button type="button" class="nav-tab" data-module="deploy" role="tab" aria-selected="false">Despliegue</button>
+          <button type="button" class="nav-tab" data-module="prize-room" role="tab" aria-selected="false">Sala de Premios</button>
+          <button type="button" class="nav-tab" data-module="financial" role="tab" aria-selected="false">Finanzas</button>
+          <button type="button" class="nav-tab" data-module="traffic" role="tab" aria-selected="false">Tráfico</button>
+          <button type="button" class="nav-tab" data-module="push" role="tab" aria-selected="false">Push</button>
+          <button type="button" class="nav-tab" data-module="integrations" role="tab" aria-selected="false">Integraciones</button>
+        </nav>
+      </header>
+
+      <main class="app-main">
+        <section id="module-users" class="module-panel is-active" role="tabpanel"></section>
+        <section id="module-deploy" class="module-panel" role="tabpanel" hidden></section>
+        <section id="module-prize-room" class="module-panel" role="tabpanel" hidden></section>
+        <section id="module-financial" class="module-panel" role="tabpanel" hidden></section>
+        <section id="module-traffic" class="module-panel" role="tabpanel" hidden></section>
+        <section id="module-push" class="module-panel" role="tabpanel" hidden></section>
+        <section id="module-integrations" class="module-panel" role="tabpanel" hidden></section>
+      </main>
+
+      <footer class="glass-panel app-footer">
+        <div class="footer-status-group">
+          <span id="supabase-status" class="status-pill">Supabase…</span>
+          <span id="github-status" class="status-pill">GitHub…</span>
+        </div>
+        <span class="footer-note">WebView / APK compatible · ES Modules</span>
+      </footer>
+    </div>
+
+    <div id="modal-root" class="modal-root" aria-live="polite"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
