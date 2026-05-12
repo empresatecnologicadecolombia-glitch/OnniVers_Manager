@@ -48,6 +48,11 @@ export const config = {
       ? 'production'
       : 'sandbox',
   paypalSandboxBuyerEmail: env.VITE_PAYPAL_SANDBOX_BUYER_EMAIL ?? '',
+  paypalSandboxUrl:
+    env.VITE_PAYPAL_MODE === 'production' || env.VITE_PAYPAL_ENVIRONMENT === 'production'
+      ? 'https://www.paypal.com'
+      : 'https://www.sandbox.paypal.com',
+  paypalDeveloperUrl: 'https://developer.paypal.com/dashboard/',
   pushApiUrl: env.VITE_PUSH_API_URL ?? '',
 };
 export const hasSupabase = Boolean(config.supabaseUrl && config.supabaseAnonKey);

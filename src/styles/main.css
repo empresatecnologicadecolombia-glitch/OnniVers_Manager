@@ -507,6 +507,12 @@ body {
   margin-top: 0.5rem;
 }
 
+.paypal-live-panel {
+  padding: 1rem;
+  border-color: rgba(255, 196, 57, 0.35);
+  box-shadow: 0 0 28px rgba(255, 196, 57, 0.12);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

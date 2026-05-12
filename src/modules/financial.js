@@ -1,35 +1,12 @@
 import Chart from 'chart.js/auto';
-import { config, hasPayPalApi } from '../lib/config.js';
-import { isFinancialUnlocked, lockFinancial, unlockFinancial } from '../lib/auth.js';
-import {
-  PAYPAL_PRODUCTS,
-  fetchPayPalSales,
-  isPayPalGatewayReady,
-  renderPayPalButtons,
-} from '../lib/paypal.js';
-import { escapeHtml, openModal, qs, setButtonLoading, showToast } from '../lib/ui.js';
-
-const SAMPLE_SALES = [
-  { label: 'Lun', amount: 5, type: 'Libro' },
-  { label: 'Mar', amount: 8, type: 'Concierto' },
-  { label: 'Mié', amount: 12, type: 'Libro' },
-  { label: 'Jue', amount: 15, type: 'Concierto' },
-  { label: 'Vie', amount: 7, type: 'Libro' },
-  { label: 'Sáb', amount: 11, type: 'Concierto' },
-  { label: 'Dom', amount: 9, type: 'Libro' },
-];
+import { config } from '../lib/config.js';
+import { PAYPAL_PRODUCTS, isPayPalGatewayReady, renderPayPalButtons } from '../lib/paypal.js';
+import { SALE_CATEGORIES, appendLocalSale, loadFinancialSales, summarizeSales } from '../lib/sales.js';
+import { escapeHtml, qs, qsa, setButtonLoading, showToast } from '../lib/ui.js';
 
 let chartInstance = null;
-
-const summarizeSales = (sales) => {
-  const total = sales.reduce((sum, sale) => sum + sale.amount, 0);
-  const books = sales.filter((sale) => sale.type === 'Libro').reduce((sum, sale) => sum + sale.amount, 0);
-  const concerts = sales
-    .filter((sale) => sale.type === 'Concierto' || sale.type === 'Premium')
-    .reduce((sum, sale) => sum + sale.amount, 0);
-
-  return { total, books, concerts };
-};
+let activeCategory = 'all';
+let cachedSales = [];
 
 const renderChart = (sales) => {
   const canvas = qs('#financial-chart');
@@ -78,28 +55,66 @@ const renderChart = (sales) => {
   });
 };
 
+const filterSales = (sales) => {
+  if (activeCategory === 'all') {
+    return sales;
+  }
+
+  return sales.filter((sale) => sale.category === activeCategory);
+};
+
 const renderSalesTable = (sales) => {
   const tableBody = qs('#financial-sales-body');
   if (!tableBody) {
     return;
   }
 
-  if (!sales.length) {
-    tableBody.innerHTML = '<tr><td colspan="3" class="empty-state">Sin ventas en el periodo.</td></tr>';
+  const filtered = filterSales(sales);
+
+  if (!filtered.length) {
+    tableBody.innerHTML = '<tr><td colspan="4" class="empty-state">Sin ventas para este filtro.</td></tr>';
     return;
   }
 
-  tableBody.innerHTML = sales
+  tableBody.innerHTML = filtered
     .map(
       (sale) => `
         <tr>
           <td>${escapeHtml(sale.label)}</td>
-          <td>${escapeHtml(sale.type)}</td>
+          <td>${escapeHtml(sale.title ?? sale.category)}</td>
+          <td>${escapeHtml(sale.category)}</td>
           <td>$${sale.amount.toFixed(2)} USD</td>
         </tr>
       `,
     )
     .join('');
+};
+
+const updateMetrics = (container, sales) => {
+  const summary = summarizeSales(sales);
+  qs('#financial-total', container).textContent = `$${summary.total.toFixed(2)} USD`;
+  qs('#financial-videos', container).textContent = `$${summary.videos.toFixed(2)} USD`;
+  qs('#financial-books', container).textContent = `$${summary.books.toFixed(2)} USD`;
+  qs('#financial-assets-3d', container).textContent = `$${summary.assets3d.toFixed(2)} USD`;
+};
+
+const paintSales = (container) => {
+  const filtered = filterSales(cachedSales);
+  updateMetrics(container, cachedSales);
+  renderChart(filtered.length ? filtered : cachedSales);
+  renderSalesTable(cachedSales);
+};
+
+const bindCategoryFilters = (container) => {
+  qsa('[data-sale-filter]', container).forEach((button) => {
+    button.addEventListener('click', () => {
+      activeCategory = button.dataset.saleFilter ?? 'all';
+      qsa('[data-sale-filter]', container).forEach((item) => {
+        item.classList.toggle('is-active', item === button);
+      });
+      paintSales(container);
+    });
+  });
 };
 
 const mountPayPalGateway = async (container) => {
@@ -111,7 +126,7 @@ const mountPayPalGateway = async (container) => {
     return;
   }
 
-  statusEl.textContent = `Sandbox ${config.paypalMode} · SDK listo`;
+  statusEl.textContent = `PayPal ${config.paypalMode} activo`;
 
   for (const product of PAYPAL_PRODUCTS) {
     const host = qs(`#paypal-button-${product.id}`, container);
@@ -128,11 +143,19 @@ const mountPayPalGateway = async (container) => {
         }
 
         const orderId = capture?.id ?? 'sin-id';
-        logEl.textContent += `[${new Date().toLocaleTimeString('es-MX')}] Cobro ${product.label} $${product.amount.toFixed(2)} · orden ${orderId}\n`;
-        showToast(`Pago ${product.label} capturado`, 'success');
+        appendLocalSale({
+          title: product.label,
+          amount: product.amount,
+          category: product.category,
+          paypalOrderId: orderId,
+        });
+
+        logEl.textContent += `[${new Date().toLocaleTimeString('es-MX')}] ${product.category} · ${product.label} $${product.amount.toFixed(2)} · orden ${orderId}\n`;
+        showToast(`Venta ${product.category} registrada`, 'success');
+        loadSales(container);
       });
     } catch (error) {
-      host.innerHTML = `<p class="module-subtitle">No se pudo renderizar el botón.</p>`;
+      host.innerHTML = '<p class="module-subtitle">No se pudo renderizar el botón.</p>';
       logEl.textContent += `[${new Date().toLocaleTimeString('es-MX')}] ${product.label}: ${error.message}\n`;
     }
   }
@@ -145,28 +168,21 @@ const loadSales = async (container) => {
   setButtonLoading(refreshButton, true);
 
   try {
-    const remoteSales = hasPayPalApi ? await fetchPayPalSales() : null;
-    const sales = remoteSales?.length ? remoteSales : SAMPLE_SALES;
-    const summary = summarizeSales(sales);
+    const { sales, source } = await loadFinancialSales();
+    cachedSales = sales;
 
-    qs('#financial-total', container).textContent = `$${summary.total.toFixed(2)} USD`;
-    qs('#financial-books', container).textContent = `$${summary.books.toFixed(2)} USD`;
-    qs('#financial-concerts', container).textContent = `$${summary.concerts.toFixed(2)} USD`;
-    sourceEl.textContent = remoteSales?.length
-      ? 'Fuente: API PayPal (últimos 30 días)'
-      : 'Fuente: demo local ($5–$15 USD)';
+    const sourceLabel = {
+      paypal: 'Fuente: API PayPal + ventas digitales',
+      supabase: 'Fuente: Supabase (compras y tienda)',
+      local: 'Fuente: ventas capturadas en este panel',
+      demo: 'Fuente: demo local (videos, libros y 3D)',
+    };
 
-    renderChart(sales);
-    renderSalesTable(sales);
+    sourceEl.textContent = sourceLabel[source] ?? sourceLabel.demo;
+    paintSales(container);
   } catch (error) {
-    sourceEl.textContent = `API PayPal: ${error.message}`;
-    showToast('No se pudo sincronizar PayPal', 'error');
-    const summary = summarizeSales(SAMPLE_SALES);
-    qs('#financial-total', container).textContent = `$${summary.total.toFixed(2)} USD`;
-    qs('#financial-books', container).textContent = `$${summary.books.toFixed(2)} USD`;
-    qs('#financial-concerts', container).textContent = `$${summary.concerts.toFixed(2)} USD`;
-    renderChart(SAMPLE_SALES);
-    renderSalesTable(SAMPLE_SALES);
+    sourceEl.textContent = `Error al cargar ventas: ${error.message}`;
+    showToast('No se pudieron cargar las ventas', 'error');
   } finally {
     setButtonLoading(refreshButton, false);
   }
@@ -175,32 +191,29 @@ const loadSales = async (container) => {
 const renderDashboard = (container) => {
   const buyerHint = config.paypalSandboxBuyerEmail
     ? `Cuenta comprador sandbox: ${escapeHtml(config.paypalSandboxBuyerEmail)}`
-    : 'Configura VITE_PAYPAL_SANDBOX_BUYER_EMAIL para recordar la cuenta de prueba.';
+    : 'Sandbox PayPal listo para pruebas de cobro.';
 
   container.innerHTML = `
     <div class="glass-panel" style="padding: 1rem;">
-      <div class="module-header">
-        <div>
-          <h2 class="module-title">Panel Financiero PayPal</h2>
-          <p class="module-subtitle" id="financial-source">Cargando ventas…</p>
-        </div>
-        <div class="toolbar">
-          <button type="button" id="financial-refresh" class="btn btn--ghost">Sincronizar API</button>
-          <button type="button" id="financial-lock" class="btn btn--ghost">Cerrar sesión</button>
-        </div>
-      </div>
-
-      <article class="glass-panel event-card" style="margin-bottom: 1rem;">
+      <article id="paypal-gateway-panel" class="glass-panel event-card paypal-live-panel">
         <div class="event-card__header">
-          <h3 class="event-card__title">Pasarela PayPal</h3>
+          <div>
+            <h2 class="module-title">Panel PayPal</h2>
+            <p class="module-subtitle">Pasarela abierta en Finanzas · ${escapeHtml(config.paypalMode)}</p>
+          </div>
           <span id="paypal-gateway-status" class="status-pill">Inicializando…</span>
         </div>
         <p class="module-subtitle">${buyerHint}</p>
+        <div class="toolbar">
+          <button type="button" id="paypal-open-sandbox" class="btn btn--ghost">Abrir PayPal Sandbox</button>
+          <button type="button" id="paypal-open-developer" class="btn btn--ghost">Developer Dashboard</button>
+        </div>
         <div class="cards-grid paypal-product-grid">
           ${PAYPAL_PRODUCTS.map(
             (product) => `
               <div class="glass-panel event-card">
                 <h4 class="event-card__title">${escapeHtml(product.label)}</h4>
+                <p class="module-subtitle">${escapeHtml(product.category)}</p>
                 <p class="metric-card__value">$${product.amount.toFixed(2)} USD</p>
                 <div id="paypal-button-${product.id}" class="paypal-buttons-host"></div>
               </div>
@@ -210,20 +223,44 @@ const renderDashboard = (container) => {
         <pre id="paypal-gateway-log" class="deploy-log" aria-live="polite"></pre>
       </article>
 
+      <div class="module-header" style="margin-top: 1rem;">
+        <div>
+          <h2 class="module-title">Ventas digitales</h2>
+          <p class="module-subtitle" id="financial-source">Cargando ventas…</p>
+        </div>
+        <div class="toolbar">
+          <button type="button" id="financial-refresh" class="btn btn--ghost">Actualizar ventas</button>
+        </div>
+      </div>
+
+      <div class="toolbar" style="margin-bottom: 1rem;">
+        <button type="button" class="nav-tab is-active" data-sale-filter="all">Todos</button>
+        ${SALE_CATEGORIES.map(
+          (category) => `
+            <button type="button" class="nav-tab" data-sale-filter="${escapeHtml(category)}">${escapeHtml(category)}</button>
+          `,
+        ).join('')}
+      </div>
+
       <div class="metric-grid">
         <article class="glass-panel metric-card">
           <p class="metric-card__label">Ingresos</p>
           <p id="financial-total" class="metric-card__value">$0.00 USD</p>
         </article>
         <article class="glass-panel metric-card">
+          <p class="metric-card__label">Videos</p>
+          <p id="financial-videos" class="metric-card__value">$0.00 USD</p>
+        </article>
+        <article class="glass-panel metric-card">
           <p class="metric-card__label">Libros</p>
           <p id="financial-books" class="metric-card__value">$0.00 USD</p>
         </article>
         <article class="glass-panel metric-card">
-          <p class="metric-card__label">Conciertos</p>
-          <p id="financial-concerts" class="metric-card__value">$0.00 USD</p>
+          <p class="metric-card__label">Elementos 3D</p>
+          <p id="financial-assets-3d" class="metric-card__value">$0.00 USD</p>
         </article>
       </div>
+
       <div class="glass-panel chart-wrap">
         <canvas id="financial-chart" aria-label="Gráfico de ingresos"></canvas>
       </div>
@@ -231,71 +268,35 @@ const renderDashboard = (container) => {
         <table class="data-table" aria-label="Historial de ventas">
           <thead>
             <tr>
-              <th>Periodo</th>
-              <th>Tipo</th>
+              <th>Fecha</th>
+              <th>Producto</th>
+              <th>Categoría</th>
               <th>Monto</th>
             </tr>
           </thead>
           <tbody id="financial-sales-body">
-            <tr><td colspan="3" class="empty-state">Cargando…</td></tr>
+            <tr><td colspan="4" class="empty-state">Cargando…</td></tr>
           </tbody>
         </table>
       </div>
     </div>
   `;
 
-  qs('#financial-lock', container)?.addEventListener('click', () => {
-    lockFinancial();
-    mountFinancialModule(container);
+  qs('#paypal-open-sandbox', container)?.addEventListener('click', () => {
+    window.open(config.paypalSandboxUrl, '_blank', 'noopener,noreferrer');
+  });
+
+  qs('#paypal-open-developer', container)?.addEventListener('click', () => {
+    window.open(config.paypalDeveloperUrl, '_blank', 'noopener,noreferrer');
   });
 
   qs('#financial-refresh', container)?.addEventListener('click', () => loadSales(container));
+  bindCategoryFilters(container);
   loadSales(container);
   mountPayPalGateway(container);
-};
-
-const showLoginModal = (container) => {
-  openModal({
-    title: 'Acceso Financiero',
-    confirmLabel: 'Entrar',
-    bodyHtml: `
-      <div class="field">
-        <label for="financial-user">Usuario</label>
-        <input id="financial-user" type="text" value="${escapeHtml(config.financialUsername)}" autocomplete="username" />
-      </div>
-      <div class="field">
-        <label for="financial-pass">Contraseña maestra</label>
-        <input id="financial-pass" type="password" autocomplete="current-password" />
-      </div>
-    `,
-    onConfirm: () => {
-      const username = qs('#financial-user')?.value ?? '';
-      const password = qs('#financial-pass')?.value ?? '';
-
-      if (!unlockFinancial(username, password)) {
-        showToast('Credenciales inválidas', 'error');
-        return false;
-      }
-
-      mountFinancialModule(container);
-      showToast('Acceso financiero concedido', 'success');
-    },
-  });
+  qs('#paypal-gateway-panel', container)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
 export const mountFinancialModule = (container) => {
-  if (!isFinancialUnlocked()) {
-    container.innerHTML = `
-      <div class="glass-panel deploy-stage">
-        <h2 class="module-title">Módulo Financiero</h2>
-        <p class="module-subtitle">Sección protegida. Solo ${escapeHtml(config.financialUsername)}.</p>
-        <button type="button" id="financial-open-login" class="btn">Abrir acceso</button>
-      </div>
-    `;
-
-    qs('#financial-open-login', container)?.addEventListener('click', () => showLoginModal(container));
-    return;
-  }
-
   renderDashboard(container);
 };

@@ -1,10 +1,11 @@
 import { loadScript } from '@paypal/paypal-js';
 import { config, hasPayPalApi } from './config.js';
+import { categoryFromAmount, normalizeSaleCategory } from './sales.js';
 
 export const PAYPAL_PRODUCTS = [
-  { id: 'libro', label: 'Libro', amount: 5 },
-  { id: 'concierto', label: 'Concierto', amount: 10 },
-  { id: 'premium', label: 'Premium', amount: 15 },
+  { id: 'libro', label: 'Libro', amount: 5, category: 'Libro' },
+  { id: 'video', label: 'Video', amount: 10, category: 'Video' },
+  { id: 'elemento-3d', label: 'Elemento 3D', amount: 15, category: 'Elemento 3D' },
 ];
 
 const getApiBase = () =>
@@ -53,18 +54,6 @@ const getAccessToken = async () => {
   return payload.access_token;
 };
 
-const inferSaleType = (amount) => {
-  if (amount <= 6) {
-    return 'Libro';
-  }
-
-  if (amount <= 12) {
-    return 'Concierto';
-  }
-
-  return 'Premium';
-};
-
 const toChartLabel = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -72,6 +61,20 @@ const toChartLabel = (value) => {
   }
 
   return date.toLocaleDateString('es-MX', { weekday: 'short' });
+};
+
+const resolveCategory = (row, amount) => {
+  const customId =
+    row.cart_info?.item_details?.[0]?.item_code ??
+    row.cart_info?.item_details?.[0]?.item_description ??
+    row.transaction_info?.custom_field ??
+    '';
+
+  if (customId) {
+    return normalizeSaleCategory(customId);
+  }
+
+  return categoryFromAmount(amount);
 };
 
 export const fetchPayPalSales = async () => {
@@ -114,11 +117,17 @@ export const fetchPayPalSales = async () => {
         return null;
       }
 
+      const category = resolveCategory(row, amount);
+      const title = row.cart_info?.item_details?.[0]?.item_name ?? `Venta ${category}`;
+
       return {
         id: info.transaction_id ?? crypto.randomUUID(),
         label: toChartLabel(info.transaction_initiation_date ?? info.transaction_updated_date),
         amount,
-        type: inferSaleType(amount),
+        type: category,
+        title,
+        customId: row.cart_info?.item_details?.[0]?.item_code ?? null,
+        paypalOrderId: info.paypal_reference_id ?? info.transaction_id ?? null,
         at: info.transaction_initiation_date ?? info.transaction_updated_date ?? null,
       };
     })
@@ -151,7 +160,26 @@ export const renderPayPalButtons = async (container, product, onApproved) => {
             amount: {
               currency_code: 'USD',
               value: product.amount.toFixed(2),
+              breakdown: {
+                item_total: {
+                  currency_code: 'USD',
+                  value: product.amount.toFixed(2),
+                },
+              },
             },
+            items: [
+              {
+                name: product.label,
+                description: product.category,
+                sku: product.id,
+                unit_amount: {
+                  currency_code: 'USD',
+                  value: product.amount.toFixed(2),
+                },
+                quantity: '1',
+                category: 'DIGITAL_GOODS',
+              },
+            ],
           },
         ],
       }),
